@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Banka Müşteri Kaybı (Churn) Tahmin Sistemi</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 30px; background-color: #f4f6f8; color: #333; }
+        .container { max-width: 1000px; margin: auto; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 20px; }
+        h1, h2 { color: #1e3a8a; margin-top: 0; }
+        .metrics { display: flex; gap: 15px; flex-wrap: wrap; }
+        .metric-box { background: #eff6ff; border-left: 4px solid #2563eb; padding: 12px 18px; border-radius: 4px; flex: 1; min-width: 140px; }
+        .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+        label { font-size: 13px; font-weight: bold; display: block; margin-bottom: 4px; }
+        input, select { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        button { background: #2563eb; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; font-size: 15px; margin-top: 15px; }
+        button:hover { background: #1d4ed8; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+        th, td { border: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; }
+        th { background-color: #1e3a8a; color: white; }
+        .risk-high { color: #dc2626; font-weight: bold; }
+        .risk-low { color: #16a34a; font-weight: bold; }
+        .links { margin-bottom: 15px; font-size: 14px; }
+        .links a { color: #2563eb; text-decoration: none; font-weight: bold; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Banka Müşteri Kaybı (Churn) Tahmin Paneli</h1>
+    <div class="links">
+        API Dokümantasyonu: <a href="/apidocs" target="_blank">Swagger UI (/apidocs)</a>
+    </div>
+
+    <div class="card">
+        <h2>Model Performans Metrikleri (Random Forest)</h2>
+        <div class="metrics" id="metrics-area">Yükleniyor...</div>
+    </div>
+
+    <div class="card">
+        <h2>Yeni Müşteri Kayıp Tahmini (Canlı Sorgu & DB Kayıt)</h2>
+        <form id="predict-form">
+            <div class="form-grid">
+                <div><label>Kredi Skoru</label><input type="number" id="credit_score" value="620" required></div>
+                <div>
+                    <label>Ülke</label>
+                    <select id="geography">
+                        <option value="France">France</option>
+                        <option value="Germany" selected>Germany</option>
+                        <option value="Spain">Spain</option>
+                    </select>
+                </div>
+                <div>
+                    <label>Cinsiyet</label>
+                    <select id="gender">
+                        <option value="Female" selected>Female</option>
+                        <option value="Male">Male</option>
+                    </select>
+                </div>
+                <div><label>Yaş</label><input type="number" id="age" value="52" required></div>
+                <div><label>Müşteri Süresi (Yıl)</label><input type="number" id="tenure" value="3" required></div>
+                <div><label>Bakiye</label><input type="number" step="0.01" id="balance" value="125000.50" required></div>
+                <div><label>Ürün Sayısı</label><input type="number" id="num_of_products" value="1" required></div>
+                <div>
+                    <label>Kredi Kartı Var mı?</label>
+                    <select id="has_cr_card"><option value="1" selected>Evet (1)</option><option value="0">Hayır (0)</option></select>
+                </div>
+                <div>
+                    <label>Aktif Üye mi?</label>
+                    <select id="is_active_member"><option value="0" selected>Hayır (0)</option><option value="1">Evet (1)</option></select>
+                </div>
+                <div><label>Tahmini Maaş</label><input type="number" step="0.01" id="estimated_salary" value="85000" required></div>
+            </div>
+            <button type="submit">Tahmin Et ve PostgreSQL'e Kaydet</button>
+        </form>
+        <p id="result-msg" style="font-weight:bold; margin-top:12px;"></p>
+    </div>
+
+    <div class="card">
+        <h2>PostgreSQL Tahmin Kayıtları (churn_predictions - Son 20 Kayıt)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Tahmin ID</th>
+                    <th>Müşteri ID</th>
+                    <th>Ülke</th>
+                    <th>Cinsiyet</th>
+                    <th>Yaş</th>
+                    <th>Bakiye</th>
+                    <th>Tahmin</th>
+                    <th>Kayıp İhtimali</th>
+                    <th>Model</th>
+                </tr>
+            </thead>
+            <tbody id="predictions-body"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    async function loadMetrics() {
+        const res = await fetch('/api/metrics');
+        const m = await res.json();
+        document.getElementById('metrics-area').innerHTML = `
+            <div class="metric-box"><strong>Accuracy</strong><br>${m.accuracy}</div>
+            <div class="metric-box"><strong>Precision</strong><br>${m.precision}</div>
+            <div class="metric-box"><strong>Recall</strong><br>${m.recall}</div>
+            <div class="metric-box"><strong>F1-Score</strong><br>${m.f1_score}</div>
+        `;
+    }
+
+    async function loadPredictions() {
+        const res = await fetch('/api/predictions');
+        const rows = await res.json();
+        const tbody = document.getElementById('predictions-body');
+        tbody.innerHTML = rows.map(r => `
+            <tr>
+                <td>${r.prediction_id}</td>
+                <td>${r.customer_id}</td>
+                <td>${r.geography}</td>
+                <td>${r.gender}</td>
+                <td>${r.age}</td>
+                <td>${r.balance.toFixed(2)}</td>
+                <td class="${r.predicted_churn === 1 ? 'risk-high' : 'risk-low'}">
+                    ${r.predicted_churn === 1 ? 'Terk Edecek (1)' : 'Kalacak (0)'}
+                </td>
+                <td>%${(r.churn_probability * 100).toFixed(1)}</td>
+                <td>${r.model_name}</td>
+            </tr>
+        `).join('');
+    }
+
+    document.getElementById('predict-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+            credit_score: document.getElementById('credit_score').value,
+            geography: document.getElementById('geography').value,
+            gender: document.getElementById('gender').value,
+            age: document.getElementById('age').value,
+            tenure: document.getElementById('tenure').value,
+            balance: document.getElementById('balance').value,
+            num_of_products: document.getElementById('num_of_products').value,
+            has_cr_card: document.getElementById('has_cr_card').value,
+            is_active_member: document.getElementById('is_active_member').value,
+            estimated_salary: document.getElementById('estimated_salary').value
+        };
+
+        const res = await fetch('/api/predict', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        document.getElementById('result-msg').innerText =
+            `Kaydedildi! Müşteri ID: ${result.customer_id} | Tahmin: ${result.predicted_churn === 1 ? 'Terk Edecek (1)' : 'Kalacak (0)'} | İhtimal: %${(result.churn_probability * 100).toFixed(1)}`;
+        loadPredictions();
+    });
+
+    loadMetrics();
+    loadPredictions();
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:15
+    container_name: churn_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 1234
+      POSTGRES_DB: churn_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d churn_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  ml_app:
+    build: .
+    container_name: churn_ml_app
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: churn_db
+      DB_USER: postgres
+      DB_PASSWORD: 1234
+      DB_PORT: 5432
